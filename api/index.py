@@ -5,9 +5,11 @@ from linebot.models import MessageEvent, TextMessage, TextSendMessage, FlexSendM
 from supabase import create_client, Client
 import os
 import random
+import requests
 from datetime import datetime, timedelta
 import pytz
 import math
+from opencc import OpenCC
 
 app = FastAPI(redirect_slashes=False)
 
@@ -24,6 +26,81 @@ supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 WEEK_DAYS = ["一", "二", "三", "四", "五", "六", "日"]
 BOSSES_PER_CARD = 20
 TZ_TAIWAN = pytz.timezone("Asia/Taipei")
+cc = OpenCC("s2twp")
+ZODIAC_MAP = {
+    "aries": "牡羊座",
+    "taurus": "金牛座",
+    "gemini": "雙子座",
+    "cancer": "巨蟹座",
+    "leo": "獅子座",
+    "virgo": "處女座",
+    "libra": "天秤座",
+    "scorpio": "天蠍座",
+    "sagittarius": "射手座",
+    "capricorn": "摩羯座",
+    "aquarius": "水瓶座",
+    "pisces": "雙魚座",
+}
+
+
+def get_horoscope_message(sign="aquarius", time_range="today"):
+    sign_input = sign.strip()
+    sign_key = sign_input.lower()
+    if sign_key not in ZODIAC_MAP:
+        sign_key = next(
+            (english for english, chinese in ZODIAC_MAP.items() if sign_input == chinese),
+            None,
+        )
+    if sign_key is None:
+        return "星座名稱無效，請輸入十二星座的中文或英文名稱。"
+
+    sign_zh = ZODIAC_MAP[sign_key]
+    try:
+        response = requests.get(
+            "https://v2.xxapi.cn/api/horoscope",
+            params={"type": sign_key, "time": time_range},
+            timeout=10,
+        )
+        response.raise_for_status()
+        res_json = response.json()
+
+        if not isinstance(res_json, dict):
+            return "取得運勢失敗：API 回傳格式錯誤。"
+        if res_json.get("code") != 200:
+            return f"取得運勢失敗：{res_json.get('msg', '未知錯誤')}"
+
+        data = res_json.get("data") or {}
+        if not isinstance(data, dict):
+            return "取得運勢失敗：API 回傳格式錯誤。"
+
+        fortunetext = data.get("fortunetext") or {}
+        if not isinstance(fortunetext, dict):
+            fortunetext = {}
+
+        title = cc.convert(str(data.get("title") or sign_zh))
+        date_str = cc.convert(str(data.get("time") or ""))
+        short_comment = cc.convert(str(data.get("shortcomment") or ""))
+        lucky_color = cc.convert(str(data.get("luckycolor") or "無"))
+        lucky_number = str(data.get("luckynumber") or "無")
+        lucky_constellation = cc.convert(str(data.get("luckyconstellation") or "無"))
+        all_text = cc.convert(str(fortunetext.get("all") or ""))
+        love_text = cc.convert(str(fortunetext.get("love") or ""))
+        work_text = cc.convert(str(fortunetext.get("work") or ""))
+        money_text = cc.convert(str(fortunetext.get("money") or ""))
+
+        return (
+            f"✨ 【{title}】運勢播報 ({date_str})\n"
+            f"💡 今日短評：{short_comment}\n"
+            f"🎨 幸運色：{lucky_color} ｜ 🔢 幸運數字：{lucky_number}\n"
+            f"🤝 速配星座：{lucky_constellation}\n"
+            f"━━━━━━━━━━━━━━\n"
+            f"🌟 綜合運勢：{all_text}\n\n"
+            f"💕 愛情運勢：{love_text}\n\n"
+            f"💼 工作學業：{work_text}\n\n"
+            f"💰 財富運勢：{money_text}"
+        )
+    except (requests.exceptions.RequestException, ValueError) as error:
+        return f"查詢星座運勢失敗：{error}"
 
 
 def get_group_respawn_interval(chat_id, boss_name, default_interval):
@@ -213,6 +290,16 @@ def handle_message(event):
             line_bot_api.reply_message(event.reply_token, TextSendMessage(text=reply_text))
             return
 
+        if raw_msg == "星座運勢" or raw_msg.startswith("星座運勢 "):
+            command_parts = raw_msg.split()
+            if len(command_parts) > 2:
+                reply_text = "格式：星座運勢 [星座]，例如：星座運勢 水瓶座"
+            else:
+                sign = command_parts[1] if len(command_parts) == 2 else "aquarius"
+                reply_text = get_horoscope_message(sign)
+            line_bot_api.reply_message(event.reply_token, TextSendMessage(text=reply_text))
+            return
+
         # K 開頭的回報指令保留舊式解析；SET / CHECK 新指令直接依完整訊息判斷。
         user_msg = raw_msg
         if "K" in raw_msg:
@@ -223,6 +310,7 @@ def handle_message(event):
         if raw_msg == "HELP" or user_msg in ("K HELP", "KHELP"):
             help_text = (
                 "📖 BOSS追蹤指令\n"
+                "• 星座運勢 [星座]：查詢今日星座運勢（預設水瓶座）\n"
                 "• K 王怪名稱：回報剛擊殺\n"
                 "• K 王怪名稱 HH:MM 或 HH:MM:SS：指定擊殺時間\n"
                 "• K LIST：查看BOSS重生追蹤清單\n"
