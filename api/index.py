@@ -21,7 +21,7 @@ handler = WebhookHandler(LINE_CHANNEL_SECRET)
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
 WEEK_DAYS = ["一", "二", "三", "四", "五", "六", "日"]
-BOSSES_PER_CARD = 10
+BOSSES_PER_CARD = 20
 TZ_TAIWAN = pytz.timezone("Asia/Taipei")
 
 
