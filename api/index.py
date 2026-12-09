@@ -5,6 +5,7 @@ from linebot.models import MessageEvent, TextMessage, TextSendMessage, FlexSendM
 from supabase import create_client, Client
 import os
 import random
+import re
 import requests
 from datetime import datetime, timedelta
 import pytz
@@ -54,7 +55,6 @@ def get_horoscope_message(sign="aquarius", time_range="today"):
     if sign_key is None:
         return "星座名稱無效，請輸入十二星座的中文或英文名稱。"
 
-    sign_zh = ZODIAC_MAP[sign_key]
     try:
         response = requests.get(
             "https://v2.xxapi.cn/api/horoscope",
@@ -77,27 +77,18 @@ def get_horoscope_message(sign="aquarius", time_range="today"):
         if not isinstance(fortunetext, dict):
             fortunetext = {}
 
-        title = cc.convert(str(data.get("title") or sign_zh))
-        date_str = cc.convert(str(data.get("time") or ""))
         short_comment = cc.convert(str(data.get("shortcomment") or ""))
         lucky_color = cc.convert(str(data.get("luckycolor") or "無"))
         lucky_number = str(data.get("luckynumber") or "無")
-        lucky_constellation = cc.convert(str(data.get("luckyconstellation") or "無"))
-        all_text = cc.convert(str(fortunetext.get("all") or ""))
-        love_text = cc.convert(str(fortunetext.get("love") or ""))
-        work_text = cc.convert(str(fortunetext.get("work") or ""))
-        money_text = cc.convert(str(fortunetext.get("money") or ""))
+        all_text = str(fortunetext.get("all") or "")
+        all_text = re.sub(r"星[A-Za-z]座[A-Za-z]屋\s*$", "", all_text, flags=re.IGNORECASE).strip()
+        all_text = cc.convert(all_text)
 
         return (
-            f"✨ 【{title}】運勢播報 ({date_str})\n"
             f"💡 今日短評：{short_comment}\n"
-            f"🎨 幸運色：{lucky_color} ｜ 🔢 幸運數字：{lucky_number}\n"
-            f"🤝 速配星座：{lucky_constellation}\n"
-            f"━━━━━━━━━━━━━━\n"
-            f"🌟 綜合運勢：{all_text}\n\n"
-            f"💕 愛情運勢：{love_text}\n\n"
-            f"💼 工作學業：{work_text}\n\n"
-            f"💰 財富運勢：{money_text}"
+            f"🎨 幸運色：{lucky_color}\n"
+            f"🔢 幸運數字：{lucky_number}\n"
+            f"🌟 綜合運勢：{all_text}"
         )
     except (requests.exceptions.RequestException, ValueError) as error:
         return f"查詢星座運勢失敗：{error}"
