@@ -4,6 +4,7 @@ from linebot.exceptions import InvalidSignatureError
 from linebot.models import MessageEvent, TextMessage, TextSendMessage, FlexSendMessage
 from supabase import create_client, Client
 import os
+import random
 from datetime import datetime, timedelta
 import pytz
 import math
@@ -206,6 +207,11 @@ def handle_message(event):
 
         user_id = event.source.user_id
         raw_msg = event.message.text.strip().upper()
+
+        if "誰有空" in raw_msg or "有空嗎" in raw_msg:
+            reply_text = random.choice(("BON有空", "趙則閎有空"))
+            line_bot_api.reply_message(event.reply_token, TextSendMessage(text=reply_text))
+            return
 
         # K 開頭的回報指令保留舊式解析；SET / CHECK 新指令直接依完整訊息判斷。
         user_msg = raw_msg
