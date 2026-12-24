@@ -4,6 +4,10 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>BOSS 重生追蹤</title>
+    <meta name="theme-color" content="#070b12">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <link id="appManifest" rel="manifest">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
     <style>
@@ -69,6 +73,22 @@
         }
         .live-badge { padding: 7px 10px; color: var(--green); border-color: rgba(101, 242, 179, .25); }
         .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 9px var(--green); }
+        .push-button {
+            min-height: 36px;
+            padding: 7px 10px;
+            border: 1px solid rgba(98, 221, 255, .4);
+            border-radius: 10px;
+            color: var(--cyan);
+            background: rgba(36, 161, 206, .1);
+            font: inherit;
+            font-size: 10px;
+            font-weight: 750;
+            white-space: nowrap;
+            cursor: pointer;
+            touch-action: manipulation;
+        }
+        .push-button.is-subscribed { color: var(--green); border-color: rgba(101, 242, 179, .35); background: rgba(101, 242, 179, .08); }
+        .push-button:disabled { cursor: default; opacity: .55; }
         .section-heading { gap: 12px; margin: 26px 0 14px; }
         .section-heading h2 { margin: 0; font-size: 18px; font-weight: 700; }
         .section-kicker { margin-bottom: 4px; color: var(--muted); font-size: 9px; }
@@ -163,7 +183,7 @@
             .tracker-shell { width: min(100% - 22px, 440px); padding-top: 16px; }
             .topbar { padding-bottom: 16px; }
             .brand-mark { width: 38px; height: 38px; flex-basis: 38px; }
-            .live-badge { padding: 6px 8px; font-size: 9px; }
+            .push-button { min-height: 34px; padding: 6px 8px; font-size: 9px; }
             .section-heading { margin-top: 20px; }
             .boss-grid { gap: 6px; }
             .boss-card { grid-template-columns: minmax(0, .8fr) minmax(0, 1.4fr) 56px; gap: 6px; padding: 7px 8px; border-radius: 11px; }
@@ -184,7 +204,7 @@
                     <h1 class="brand-title">BOSS 重生監控</h1>
                 </div>
             </div>
-            <div class="live-badge"><span class="live-dot" aria-hidden="true"></span> LIVE</div>
+            <button id="pushSubscribe" class="push-button" type="button" disabled>提醒設定…</button>
         </header>
 
         <section class="section-heading">
@@ -208,10 +228,16 @@
         const bossList = document.getElementById("bossList");
         const bossCount = document.getElementById("bossCount");
         const toast = document.getElementById("toast");
+        const pushButton = document.getElementById("pushSubscribe");
+        const appManifest = document.getElementById("appManifest");
         const SOON_THRESHOLD_MS = 30 * 60 * 1000;
         let currentChatId = "";
         let currentBosses = [];
         let toastTimer;
+        let pushRegistration = null;
+        let pushSubscription = null;
+        let pushSubscribedForGroup = false;
+        let pushPublicKey = "";
 
         const taiwanDateTime = new Intl.DateTimeFormat("zh-TW", {
             timeZone: "Asia/Taipei",
@@ -226,9 +252,12 @@
         const urlChatId = new URLSearchParams(window.location.search).get("chat_id");
         if (urlChatId && urlChatId.trim()) {
             currentChatId = urlChatId.trim();
+            appManifest.href = `/api/push/manifest?chat_id=${encodeURIComponent(currentChatId)}`;
             loadBosses(currentChatId);
+            initializePushButton();
         } else {
             bossCount.textContent = "OFFLINE";
+            pushButton.textContent = "需群組連結";
             showMessage("連結缺少群組參數，請使用 LINE Bot 提供的追蹤連結。", true);
         }
 
@@ -247,6 +276,131 @@
             notice.textContent = message;
             bossList.appendChild(notice);
         }
+
+        async function pushRequest(path, payload) {
+            const response = await fetch(path, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload)
+            });
+            const result = await response.json();
+            if (!response.ok) {
+                throw new Error(result.detail || "推播設定失敗。");
+            }
+            return result;
+        }
+
+        function updatePushButton() {
+            pushButton.textContent = pushSubscribedForGroup ? "取消提醒" : "訂閱提醒";
+            pushButton.classList.toggle("is-subscribed", pushSubscribedForGroup);
+            pushButton.disabled = false;
+        }
+
+        async function initializePushButton() {
+            if (!window.isSecureContext || !("serviceWorker" in navigator) ||
+                !("PushManager" in window) || !("Notification" in window)) {
+                pushButton.textContent = "不支援推播";
+                pushButton.title = "請使用支援 Web Push 的瀏覽器；iPhone 請從主畫面開啟。";
+                return;
+            }
+
+            const isAppleMobile = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+                (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+            const isStandalone = window.matchMedia("(display-mode: standalone)").matches ||
+                navigator.standalone === true;
+            if (isAppleMobile && !isStandalone) {
+                pushButton.textContent = "加入主畫面";
+                pushButton.title = "請在 Safari 分享選單選擇「加入主畫面」，再從主畫面開啟。";
+                return;
+            }
+
+            try {
+                const configResponse = await fetch("/api/push/config");
+                const config = await configResponse.json();
+                if (!configResponse.ok) {
+                    throw new Error(config.detail || "推播服務尚未設定。");
+                }
+                pushPublicKey = config.publicKey;
+                await navigator.serviceWorker.register("/sw.js");
+                pushRegistration = await navigator.serviceWorker.ready;
+                pushSubscription = await pushRegistration.pushManager.getSubscription();
+                if (pushSubscription) {
+                    const result = await pushRequest("/api/push/status", {
+                        chat_id: currentChatId,
+                        endpoint: pushSubscription.endpoint
+                    });
+                    pushSubscribedForGroup = result.subscribed;
+                }
+                updatePushButton();
+                if (Notification.permission === "denied" && !pushSubscribedForGroup) {
+                    pushButton.textContent = "通知已封鎖";
+                    pushButton.title = "請至瀏覽器設定允許通知。";
+                    pushButton.disabled = true;
+                }
+            } catch (error) {
+                pushButton.textContent = "提醒設定失敗";
+                pushButton.title = error.message;
+                pushButton.disabled = true;
+            }
+        }
+
+        function urlBase64ToUint8Array(value) {
+            const padding = "=".repeat((4 - value.length % 4) % 4);
+            const base64 = (value + padding).replace(/-/g, "+").replace(/_/g, "/");
+            const raw = window.atob(base64);
+            return Uint8Array.from(raw, character => character.charCodeAt(0));
+        }
+
+        async function togglePushSubscription() {
+            pushButton.disabled = true;
+            try {
+                if (pushSubscribedForGroup && pushSubscription) {
+                    await pushRequest("/api/push/unsubscribe", {
+                        chat_id: currentChatId,
+                        endpoint: pushSubscription.endpoint
+                    });
+                    pushSubscribedForGroup = false;
+                    updatePushButton();
+                    showToast("已取消本群組的重生提醒。", false);
+                    return;
+                }
+
+                if (!pushPublicKey) {
+                    throw new Error("推播服務尚未設定。");
+                }
+
+                const permissionRequest = Notification.permission === "granted"
+                    ? Promise.resolve("granted")
+                    : Notification.requestPermission();
+                const permission = await permissionRequest;
+                if (permission !== "granted") {
+                    throw new Error("請允許瀏覽器通知，才能接收重生提醒。");
+                }
+
+                if (!pushRegistration) {
+                    await navigator.serviceWorker.register("/sw.js");
+                    pushRegistration = await navigator.serviceWorker.ready;
+                }
+                pushSubscription = await pushRegistration.pushManager.getSubscription() ||
+                    await pushRegistration.pushManager.subscribe({
+                        userVisibleOnly: true,
+                        applicationServerKey: urlBase64ToUint8Array(pushPublicKey)
+                    });
+
+                await pushRequest("/api/push/subscribe", {
+                    chat_id: currentChatId,
+                    subscription: pushSubscription.toJSON()
+                });
+                pushSubscribedForGroup = true;
+                updatePushButton();
+                showToast("已訂閱本群組的 BOSS 重生提醒。", false);
+            } catch (error) {
+                pushButton.disabled = false;
+                showToast(error.message, true);
+            }
+        }
+
+        pushButton.addEventListener("click", togglePushSubscription);
 
         async function loadBosses(chatId) {
             bossCount.textContent = "SYNC";
