@@ -3,149 +3,581 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>遊戲 BOSS 出沒時間 - 王怪設定後台</title>
-    <!-- Bootstrap 5 CSS (CDN) -->
+    <title>BOSS 重生追蹤</title>
+    <meta name="theme-color" content="#070b12">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <link id="appManifest" rel="manifest">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
-    <!-- Supabase JS (CDN) -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+    <style>
+        :root {
+            color-scheme: dark;
+            --page: #070b12;
+            --panel: #0e1624;
+            --panel-raised: #121e30;
+            --line: rgba(99, 208, 255, .18);
+            --cyan: #62ddff;
+            --text: #e6f4ff;
+            --muted: #8299ad;
+            --green: #65f2b3;
+            --red: #ff6d82;
+        }
+
+        * { box-sizing: border-box; }
+
+        body {
+            min-height: 100vh;
+            margin: 0;
+            color: var(--text);
+            background:
+                radial-gradient(ellipse at 50% -20%, rgba(20, 111, 157, .27), transparent 55%),
+                linear-gradient(rgba(98, 221, 255, .025) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(98, 221, 255, .025) 1px, transparent 1px),
+                var(--page);
+            background-size: auto, 32px 32px, 32px 32px, auto;
+            font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+        }
+
+        .tracker-shell { width: min(100% - 32px, 1120px); margin: 0 auto; padding: 28px 0 48px; }
+        .topbar, .section-heading { display: flex; align-items: center; justify-content: space-between; }
+        .topbar { gap: 14px; padding-bottom: 22px; border-bottom: 1px solid var(--line); }
+        .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+        .brand-mark {
+            display: grid;
+            width: 42px;
+            height: 42px;
+            flex: 0 0 42px;
+            place-items: center;
+            border: 1px solid rgba(98, 221, 255, .55);
+            border-radius: 12px;
+            color: var(--cyan);
+            background: rgba(36, 161, 206, .1);
+            box-shadow: 0 0 22px rgba(48, 192, 242, .13), inset 0 0 16px rgba(48, 192, 242, .08);
+            font-size: 19px;
+            font-weight: 800;
+        }
+        .brand-kicker, .section-kicker { margin: 0 0 3px; color: var(--cyan); font-size: 10px; font-weight: 800; letter-spacing: .2em; }
+        .brand-title { margin: 0; font-size: clamp(18px, 4vw, 23px); font-weight: 750; letter-spacing: .03em; }
+        .live-badge, .count-badge, .interval-badge, .status-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            border: 1px solid var(--line);
+            border-radius: 999px;
+            color: var(--muted);
+            background: rgba(12, 24, 38, .8);
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: .08em;
+        }
+        .live-badge { padding: 7px 10px; color: var(--green); border-color: rgba(101, 242, 179, .25); }
+        .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 9px var(--green); }
+        .push-button {
+            min-height: 36px;
+            padding: 7px 10px;
+            border: 1px solid rgba(98, 221, 255, .4);
+            border-radius: 10px;
+            color: var(--cyan);
+            background: rgba(36, 161, 206, .1);
+            font: inherit;
+            font-size: 10px;
+            font-weight: 750;
+            white-space: nowrap;
+            cursor: pointer;
+            touch-action: manipulation;
+        }
+        .push-button.is-subscribed { color: var(--green); border-color: rgba(101, 242, 179, .35); background: rgba(101, 242, 179, .08); }
+        .push-button:disabled { cursor: default; opacity: .55; }
+        .section-heading { gap: 12px; margin: 26px 0 14px; }
+        .section-heading h2 { margin: 0; font-size: 18px; font-weight: 700; }
+        .section-kicker { margin-bottom: 4px; color: var(--muted); font-size: 9px; }
+        .count-badge { padding: 7px 10px; white-space: nowrap; }
+        .boss-grid { display: flex; flex-direction: column; gap: 7px; }
+        .boss-card, .empty-state {
+            position: relative;
+            overflow: hidden;
+            border: 1px solid var(--line);
+            border-radius: 16px;
+            background: linear-gradient(145deg, rgba(18, 30, 48, .98), rgba(10, 17, 29, .98));
+            box-shadow: 0 12px 30px rgba(0, 0, 0, .2);
+        }
+        .boss-card {
+            display: grid;
+            grid-template-columns: minmax(0, .8fr) minmax(0, 1.4fr) 64px;
+            align-items: center;
+            gap: 8px;
+            padding: 8px 10px;
+        }
+        .boss-card::before { position: absolute; inset: 0 auto 0 0; width: 2px; background: linear-gradient(transparent, var(--cyan), transparent); content: ""; opacity: .8; }
+        .boss-identity, .boss-timing { min-width: 0; }
+        .boss-name { overflow: hidden; margin: 0; font-size: 14px; font-weight: 750; text-overflow: ellipsis; white-space: nowrap; }
+        .status-pill { margin-top: 3px; padding: 2px 6px; font-size: 8px; }
+        .status-pill.is-tracked { color: var(--green); border-color: rgba(101, 242, 179, .25); }
+        .status-pill.is-unknown { color: #a4b5c5; }
+        .boss-card.is-spawned { border-color: rgba(101, 242, 179, .34); background: linear-gradient(145deg, rgba(17, 39, 43, .98), rgba(10, 22, 29, .98)); }
+        .boss-card.is-spawned::before { background: linear-gradient(transparent, var(--green), transparent); }
+        .boss-card.is-near { border-color: rgba(255, 200, 87, .38); background: linear-gradient(145deg, rgba(43, 35, 25, .98), rgba(22, 19, 20, .98)); }
+        .boss-card.is-near::before { background: linear-gradient(transparent, #ffc857, transparent); }
+        .boss-card.is-waiting::before { opacity: .42; }
+        .status-pill.is-spawned { color: var(--green); border-color: rgba(101, 242, 179, .3); }
+        .status-pill.is-near { color: #ffd37b; border-color: rgba(255, 200, 87, .32); }
+        .status-pill.is-waiting { color: var(--cyan); border-color: rgba(98, 221, 255, .27); }
+        .respawn-time { overflow: hidden; margin: 0; color: #d3e6f5; font-size: 11px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+        .countdown {
+            overflow: hidden;
+            margin: 2px 0 0;
+            color: var(--cyan);
+            font-size: 12px;
+            font-variant-numeric: tabular-nums;
+            font-weight: 750;
+            letter-spacing: 0;
+            text-shadow: 0 0 18px rgba(98, 221, 255, .18);
+            white-space: nowrap;
+        }
+        .countdown.is-due { color: var(--green); text-shadow: 0 0 18px rgba(101, 242, 179, .2); }
+        .countdown.is-near { color: #ffd37b; text-shadow: 0 0 18px rgba(255, 200, 87, .18); }
+        .countdown.is-unknown { color: var(--muted); font-size: 16px; text-shadow: none; }
+        .kill-button {
+            width: 100%;
+            min-height: 36px;
+            border: 1px solid rgba(98, 221, 255, .48);
+            border-radius: 10px;
+            color: #06121a;
+            background: linear-gradient(100deg, #62ddff, #65f2cf);
+            box-shadow: 0 5px 18px rgba(51, 192, 230, .17);
+            font: inherit;
+            font-size: 11px;
+            font-weight: 800;
+            letter-spacing: .08em;
+            cursor: pointer;
+            touch-action: manipulation;
+        }
+        .kill-button:disabled { cursor: wait; opacity: .65; }
+        .empty-state { grid-column: 1 / -1; padding: 28px 18px; color: var(--muted); text-align: center; }
+        .empty-state.is-error { color: #ff9aa8; border-color: rgba(255, 109, 130, .32); }
+        .toast-message {
+            position: fixed;
+            right: 16px;
+            bottom: 16px;
+            left: 16px;
+            z-index: 5;
+            width: fit-content;
+            max-width: calc(100% - 32px);
+            margin: 0 auto;
+            padding: 12px 16px;
+            transform: translateY(20px);
+            border: 1px solid var(--line);
+            border-radius: 12px;
+            color: var(--text);
+            background: #101c2b;
+            box-shadow: 0 12px 30px rgba(0, 0, 0, .4);
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity .2s ease, transform .2s ease;
+        }
+        .toast-message.is-visible { transform: translateY(0); opacity: 1; }
+        .toast-message.is-error { color: #ff9aa8; border-color: rgba(255, 109, 130, .35); }
+
+        @media (max-width: 520px) {
+            .tracker-shell { width: min(100% - 22px, 440px); padding-top: 16px; }
+            .topbar { padding-bottom: 16px; }
+            .brand-mark { width: 38px; height: 38px; flex-basis: 38px; }
+            .push-button { min-height: 34px; padding: 6px 8px; font-size: 9px; }
+            .section-heading { margin-top: 20px; }
+            .boss-grid { gap: 6px; }
+            .boss-card { grid-template-columns: minmax(0, .8fr) minmax(0, 1.4fr) 56px; gap: 6px; padding: 7px 8px; border-radius: 11px; }
+            .boss-name { font-size: 13px; }
+            .respawn-time { font-size: 10px; }
+            .countdown { font-size: 11px; }
+            .kill-button { min-height: 34px; }
+        }
+    </style>
 </head>
-<body class="bg-light">
-    <div class="container py-4">
-        <h2 class="text-center mb-4">👹 遊戲王怪重生時間維護後台</h2>
-
-        <!-- 表單：新增 / 修改王怪 -->
-        <div class="card mb-4 shadow-sm">
-            <div class="card-header bg-primary text-white font-weight-bold">➕ 新增 / 修改王怪</div>
-            <div class="card-body">
-                <form id="bossForm" class="row g-3">
-                    <div class="col-md-5">
-                        <label for="bossName" class="form-label">王怪名稱</label>
-                        <input type="text" class="form-control" id="bossName" placeholder="例如：巴風特" required>
-                    </div>
-                    <div class="col-md-4">
-                        <label for="aliases" class="form-label">別名（逗號分隔，選填）</label>
-                        <input type="text" class="form-control" id="aliases" placeholder="例如：巴風, BOSS1">
-                    </div>
-                    <div class="col-md-3">
-                        <label for="interval" class="form-label">重生間隔 (分鐘)</label>
-                        <input type="number" class="form-control" id="interval" placeholder="example: 360" min="1" required>
-                    </div>
-                    <div class="col-md-2 d-flex align-items-end">
-                        <button type="submit" class="btn btn-success w-100">儲存設定</button>
-                    </div>
-                </form>
+<body>
+    <main class="tracker-shell">
+        <header class="topbar">
+            <div class="brand">
+                <div class="brand-mark" aria-hidden="true">B</div>
+                <div>
+                    <p class="brand-kicker">LINE BOSS TRACKER</p>
+                    <h1 class="brand-title">BOSS 重生監控</h1>
+                </div>
             </div>
-        </div>
+            <button id="pushSubscribe" class="push-button" type="button" disabled>提醒設定…</button>
+        </header>
 
-        <!-- 列表：目前所有王怪 -->
-        <div class="card shadow-sm">
-            <div class="card-header bg-dark text-white font-weight-bold">📋 當前王怪 Config 清單</div>
-            <div class="card-body p-0">
-                <table class="table table-hover table-striped mb-0">
-                    <thead class="table-light">
-                        <tr>
-                            <th class="ps-3">王怪名稱</th>
-                            <th>重生間隔 (分鐘)</th>
-                            <th class="text-center" style="width: 100px;">操作</th>
-                        </tr>
-                    </thead>
-                    <tbody id="bossTableBody">
-                        <tr>
-                            <td colspan="3" class="text-center text-muted py-3">資料載入中...</td>
-                        </tr>
-                    </tbody>
-                </table>
+        <section class="section-heading">
+            <div>
+                <p class="section-kicker">RESPAWN MONITOR</p>
+                <h2>王怪清單</h2>
             </div>
-        </div>
-    </div>
+            <span id="bossCount" class="count-badge">同步中</span>
+        </section>
+
+        <section id="bossList" class="boss-grid" aria-live="polite">
+            <div class="empty-state">正在同步資料…</div>
+        </section>
+        <div id="toast" class="toast-message" role="status" aria-live="polite"></div>
+    </main>
 
     <script>
-        // 設定專案網址與公開憑證
         const SUPABASE_URL = "https://zwgfnaulqgqsafawtvkg.supabase.co";
         const SUPABASE_KEY = "sb_publishable_1ezjXwF72vK6TNCc6b72nA_lW6-raaZ";
-
-        // 使用 dbClient 作為變數名稱，徹底解決大腦覆蓋與衝突問題
         const dbClient = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+        const bossList = document.getElementById("bossList");
+        const bossCount = document.getElementById("bossCount");
+        const toast = document.getElementById("toast");
+        const pushButton = document.getElementById("pushSubscribe");
+        const appManifest = document.getElementById("appManifest");
+        const SOON_THRESHOLD_MS = 30 * 60 * 1000;
+        let currentChatId = "";
+        let currentBosses = [];
+        let toastTimer;
+        let pushRegistration = null;
+        let pushSubscription = null;
+        let pushSubscribedForGroup = false;
+        let pushPublicKey = "";
 
-        // 頁面載入完成後自動讀取資料
-        document.addEventListener('DOMContentLoaded', fetchBossConfigs);
-
-        // 異步抓取 Supabase 資料並渲染表格
-        async function fetchBossConfigs() {
-            const tableBody = document.getElementById('bossTableBody');
-            
-            const { data, error } = await dbClient
-                .from('boss_config')
-                .select('*')
-                .order('boss_name', { ascending: true });
-
-            if (error) {
-                tableBody.innerHTML = `<tr><td colspan="3" class="text-center text-danger">讀取失敗: ${error.message}</td></tr>`;
-                return;
-            }
-
-            if (data.length === 0) {
-                tableBody.innerHTML = `<tr><td colspan="3" class="text-center text-muted py-3">目前沒有任何王怪設定</td></tr>`;
-                return;
-            }
-
-            tableBody.innerHTML = '';
-            data.forEach(boss => {
-                const row = document.createElement('tr');
-                const aliasesDisplay = boss.aliases ? (Array.isArray(boss.aliases) ? boss.aliases.join(', ') : boss.aliases) : '';
-                row.innerHTML = `
-                    <td class="align-middle ps-3">
-                        <div class="fw-bold">${boss.boss_name}</div>
-                        <div class="small text-muted">${aliasesDisplay}</div>
-                    </td>
-                    <td class="align-middle">${boss.respawn_interval} 分鐘</td>
-                    <td class="text-center">
-                        <button class="btn btn-outline-danger btn-sm" onclick="deleteBoss('${boss.boss_name}')">刪除</button>
-                    </td>
-                `;
-                tableBody.appendChild(row);
-            });
-        }
-
-        // 表單送出：新增或修改 (Upsert)
-        document.getElementById('bossForm').addEventListener('submit', async (e) => {
-            e.preventDefault();
-            const boss_name = document.getElementById('bossName').value.trim().toUpperCase();
-            const respawn_interval = parseInt(document.getElementById('interval').value);
-            const aliasesRaw = document.getElementById('aliases').value.trim();
-
-            // 轉成陣列以對應 Postgres text[] 欄位
-            const aliases = aliasesRaw ? aliasesRaw.split(',').map(s => s.trim()).filter(Boolean) : [];
-
-            const payload = { boss_name, respawn_interval, aliases };
-
-            const { error } = await dbClient
-                .from('boss_config')
-                .upsert(payload);
-
-            if (error) {
-                alert('儲存失敗: ' + error.message);
-            } else {
-                alert('✨ 儲存成功！');
-                document.getElementById('bossForm').reset();
-                fetchBossConfigs(); // 重新整理表格
-            }
+        const taiwanDateTime = new Intl.DateTimeFormat("zh-TW", {
+            timeZone: "Asia/Taipei",
+            month: "2-digit",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+            hourCycle: "h23"
         });
 
-        // 刪除王怪功能
-        async function deleteBoss(boss_name) {
-            if (!confirm(`確定要刪除王怪「${boss_name}」嗎？\n這也會一併移除相關的歷史紀錄。`)) return;
+        const urlChatId = new URLSearchParams(window.location.search).get("chat_id");
+        if (urlChatId && urlChatId.trim()) {
+            currentChatId = urlChatId.trim();
+            appManifest.href = `/api/push/manifest?chat_id=${encodeURIComponent(currentChatId)}`;
+            loadBosses(currentChatId);
+            initializePushButton();
+        } else {
+            bossCount.textContent = "OFFLINE";
+            pushButton.textContent = "需群組連結";
+            showMessage("連結缺少群組參數，請使用 LINE Bot 提供的追蹤連結。", true);
+        }
 
-            // 先刪除群組內的擊殺紀錄，再刪除設定
-            await dbClient.from('boss_records').delete().eq('boss_name', boss_name);
-            const { error } = await dbClient.from('boss_config').delete().eq('boss_name', boss_name);
+        function showToast(message, isError) {
+            toast.textContent = message;
+            toast.classList.toggle("is-error", isError);
+            toast.classList.add("is-visible");
+            window.clearTimeout(toastTimer);
+            toastTimer = window.setTimeout(() => toast.classList.remove("is-visible"), 3200);
+        }
 
-            if (error) {
-                alert('刪除失敗: ' + error.message);
-            } else {
-                fetchBossConfigs(); // 重新整理表格
+        function showMessage(message, isError) {
+            bossList.replaceChildren();
+            const notice = document.createElement("div");
+            notice.className = `empty-state${isError ? " is-error" : ""}`;
+            notice.textContent = message;
+            bossList.appendChild(notice);
+        }
+
+        async function pushRequest(path, payload) {
+            const response = await fetch(path, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload)
+            });
+            const result = await response.json();
+            if (!response.ok) {
+                throw new Error(result.detail || "推播設定失敗。");
+            }
+            return result;
+        }
+
+        function updatePushButton() {
+            pushButton.textContent = pushSubscribedForGroup ? "取消提醒" : "訂閱提醒";
+            pushButton.classList.toggle("is-subscribed", pushSubscribedForGroup);
+            pushButton.disabled = false;
+        }
+
+        async function initializePushButton() {
+            if (!window.isSecureContext || !("serviceWorker" in navigator) ||
+                !("PushManager" in window) || !("Notification" in window)) {
+                pushButton.textContent = "不支援推播";
+                pushButton.title = "請使用支援 Web Push 的瀏覽器；iPhone 請從主畫面開啟。";
+                return;
+            }
+
+            const isAppleMobile = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+                (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+            const isStandalone = window.matchMedia("(display-mode: standalone)").matches ||
+                navigator.standalone === true;
+            if (isAppleMobile && !isStandalone) {
+                pushButton.textContent = "加入主畫面";
+                pushButton.title = "請在 Safari 分享選單選擇「加入主畫面」，再從主畫面開啟。";
+                return;
+            }
+
+            try {
+                const configResponse = await fetch("/api/push/config");
+                const config = await configResponse.json();
+                if (!configResponse.ok) {
+                    throw new Error(config.detail || "推播服務尚未設定。");
+                }
+                pushPublicKey = config.publicKey;
+                await navigator.serviceWorker.register("/sw.js");
+                pushRegistration = await navigator.serviceWorker.ready;
+                pushSubscription = await pushRegistration.pushManager.getSubscription();
+                if (pushSubscription) {
+                    const result = await pushRequest("/api/push/status", {
+                        chat_id: currentChatId,
+                        endpoint: pushSubscription.endpoint
+                    });
+                    pushSubscribedForGroup = result.subscribed;
+                }
+                updatePushButton();
+                if (Notification.permission === "denied" && !pushSubscribedForGroup) {
+                    pushButton.textContent = "通知已封鎖";
+                    pushButton.title = "請至瀏覽器設定允許通知。";
+                    pushButton.disabled = true;
+                }
+            } catch (error) {
+                pushButton.textContent = "提醒設定失敗";
+                pushButton.title = error.message;
+                pushButton.disabled = true;
             }
         }
+
+        function urlBase64ToUint8Array(value) {
+            const padding = "=".repeat((4 - value.length % 4) % 4);
+            const base64 = (value + padding).replace(/-/g, "+").replace(/_/g, "/");
+            const raw = window.atob(base64);
+            return Uint8Array.from(raw, character => character.charCodeAt(0));
+        }
+
+        async function togglePushSubscription() {
+            pushButton.disabled = true;
+            try {
+                if (pushSubscribedForGroup && pushSubscription) {
+                    await pushRequest("/api/push/unsubscribe", {
+                        chat_id: currentChatId,
+                        endpoint: pushSubscription.endpoint
+                    });
+                    pushSubscribedForGroup = false;
+                    updatePushButton();
+                    showToast("已取消本群組的重生提醒。", false);
+                    return;
+                }
+
+                if (!pushPublicKey) {
+                    throw new Error("推播服務尚未設定。");
+                }
+
+                const permissionRequest = Notification.permission === "granted"
+                    ? Promise.resolve("granted")
+                    : Notification.requestPermission();
+                const permission = await permissionRequest;
+                if (permission !== "granted") {
+                    throw new Error("請允許瀏覽器通知，才能接收重生提醒。");
+                }
+
+                if (!pushRegistration) {
+                    await navigator.serviceWorker.register("/sw.js");
+                    pushRegistration = await navigator.serviceWorker.ready;
+                }
+                pushSubscription = await pushRegistration.pushManager.getSubscription() ||
+                    await pushRegistration.pushManager.subscribe({
+                        userVisibleOnly: true,
+                        applicationServerKey: urlBase64ToUint8Array(pushPublicKey)
+                    });
+
+                await pushRequest("/api/push/subscribe", {
+                    chat_id: currentChatId,
+                    subscription: pushSubscription.toJSON()
+                });
+                pushSubscribedForGroup = true;
+                updatePushButton();
+                showToast("已訂閱本群組的 BOSS 重生提醒。", false);
+            } catch (error) {
+                pushButton.disabled = false;
+                showToast(error.message, true);
+            }
+        }
+
+        pushButton.addEventListener("click", togglePushSubscription);
+
+        async function loadBosses(chatId) {
+            bossCount.textContent = "SYNC";
+            showMessage("正在同步王怪資料…", false);
+
+            try {
+                const queryResults = await Promise.all([
+                    ["boss_config", dbClient.from("boss_config")
+                        .select("boss_name,respawn_interval")
+                        .order("boss_name", { ascending: true })],
+                    ["boss_records", dbClient.from("boss_records")
+                        .select("boss_name,next_spawn_time")
+                        .eq("chat_id", chatId)],
+                    ["group_boss_settings", dbClient.from("group_boss_settings")
+                        .select("boss_name,respawn_interval")
+                        .eq("chat_id", chatId)]
+                ].map(async ([tableName, query]) => [tableName, await query]));
+
+                const failedResult = queryResults.find(([, result]) => result.error);
+                if (failedResult) {
+                    throw new Error(`${failedResult[0]}：${failedResult[1].error.message}`);
+                }
+
+                const configResult = queryResults[0][1];
+                const recordResult = queryResults[1][1];
+                const settingResult = queryResults[2][1];
+                const records = new Map((recordResult.data || []).map(record => [record.boss_name, record]));
+                const settings = new Map((settingResult.data || []).map(setting => [
+                    setting.boss_name,
+                    Number(setting.respawn_interval)
+                ]));
+                currentBosses = (configResult.data || []).map(config => ({
+                    ...config,
+                    interval: settings.has(config.boss_name)
+                        ? settings.get(config.boss_name)
+                        : Number(config.respawn_interval),
+                    record: records.get(config.boss_name) || null
+                }));
+
+                if (currentBosses.length === 0) {
+                    showMessage("目前沒有任何 BOSS 設定。", false);
+                } else {
+                    renderBosses();
+                }
+                bossCount.textContent = `${currentBosses.length} TARGETS`;
+            } catch (error) {
+                currentBosses = [];
+                bossCount.textContent = "OFFLINE";
+                showMessage(`讀取失敗：${error.message}`, true);
+            }
+        }
+
+        function renderBosses() {
+            currentBosses.sort((a, b) => {
+                const aTime = a.record ? Date.parse(a.record.next_spawn_time) : Infinity;
+                const bTime = b.record ? Date.parse(b.record.next_spawn_time) : Infinity;
+                const aSortTime = Number.isFinite(aTime) ? aTime : Infinity;
+                const bSortTime = Number.isFinite(bTime) ? bTime : Infinity;
+                return aSortTime - bSortTime || a.boss_name.localeCompare(b.boss_name, "zh-Hant");
+            });
+            bossList.replaceChildren();
+            for (const boss of currentBosses) {
+                const card = document.createElement("article");
+                card.className = "boss-card";
+
+                const identity = document.createElement("div");
+                identity.className = "boss-identity";
+                const name = document.createElement("h3");
+                name.className = "boss-name";
+                name.textContent = boss.boss_name;
+                const status = document.createElement("span");
+                status.className = "status-pill";
+                identity.append(name, status);
+
+                const timing = document.createElement("div");
+                timing.className = "boss-timing";
+                const respawnTime = document.createElement("p");
+                respawnTime.className = "respawn-time";
+                respawnTime.textContent = boss.record
+                    ? taiwanDateTime.format(new Date(boss.record.next_spawn_time))
+                    : "尚未回報";
+
+                const countdown = document.createElement("div");
+                countdown.className = `countdown${boss.record ? "" : " is-unknown"}`;
+                countdown.dataset.nextSpawn = boss.record ? boss.record.next_spawn_time : "";
+                timing.append(respawnTime, countdown);
+
+                const killButton = document.createElement("button");
+                killButton.type = "button";
+                killButton.className = "kill-button";
+                killButton.textContent = "擊殺";
+                killButton.setAttribute("aria-label", `記錄擊殺 ${boss.boss_name}`);
+                killButton.addEventListener("click", () => recordKill(boss, killButton));
+
+                card.append(identity, timing, killButton);
+                bossList.appendChild(card);
+            }
+            updateCountdowns();
+        }
+
+        function updateCountdowns() {
+            for (const cell of bossList.querySelectorAll(".countdown")) {
+                const card = cell.closest(".boss-card");
+                const status = card.querySelector(".status-pill");
+                card.classList.remove("is-spawned", "is-near", "is-waiting");
+                cell.classList.remove("is-due", "is-near");
+
+                if (!cell.dataset.nextSpawn) {
+                    card.classList.add("is-waiting");
+                    status.className = "status-pill is-unknown";
+                    status.textContent = "未回報";
+                    cell.classList.add("is-unknown");
+                    cell.textContent = "等待擊殺回報";
+                    continue;
+                }
+
+                const secondsLeft = Math.ceil((new Date(cell.dataset.nextSpawn).getTime() - Date.now()) / 1000);
+                if (secondsLeft <= 0) {
+                    card.classList.add("is-spawned");
+                    status.className = "status-pill is-spawned";
+                    status.textContent = "已出現";
+                    cell.classList.add("is-due");
+                    cell.textContent = "已重生，可挑戰";
+                    continue;
+                }
+
+                if (secondsLeft * 1000 <= SOON_THRESHOLD_MS) {
+                    card.classList.add("is-near");
+                    status.className = "status-pill is-near";
+                    status.textContent = "快出現";
+                    cell.classList.add("is-near");
+                } else {
+                    card.classList.add("is-waiting");
+                    status.className = "status-pill is-waiting";
+                    status.textContent = "未出現";
+                }
+                const hours = Math.floor(secondsLeft / 3600);
+                const minutes = Math.floor((secondsLeft % 3600) / 60);
+                const seconds = secondsLeft % 60;
+                cell.textContent = `${hours}時 ${minutes}分 ${seconds}秒`;
+            }
+        }
+
+        async function recordKill(boss, button) {
+            if (!currentChatId) {
+                showToast("缺少群組參數，無法記錄擊殺。", true);
+                return;
+            }
+
+            button.disabled = true;
+            button.textContent = "處理中";
+            try {
+                const killTime = new Date();
+                const nextSpawnTime = new Date(killTime.getTime() + boss.interval * 60 * 1000);
+                const { error } = await dbClient.from("boss_records").upsert({
+                    chat_id: currentChatId,
+                    boss_name: boss.boss_name,
+                    kill_time: killTime.toISOString(),
+                    next_spawn_time: nextSpawnTime.toISOString(),
+                    updated_by: "web"
+                }, { onConflict: "chat_id,boss_name" });
+
+                if (error) {
+                    throw new Error(error.message);
+                }
+
+                boss.record = { next_spawn_time: nextSpawnTime.toISOString() };
+                renderBosses();
+                showToast(`${boss.boss_name} 已記錄擊殺，重生倒數已更新。`, false);
+            } catch (error) {
+                showToast(`記錄失敗：${error.message}`, true);
+                button.disabled = false;
+                button.textContent = "擊殺";
+            }
+        }
+
+        window.setInterval(updateCountdowns, 1000);
     </script>
 </body>
 </html>
