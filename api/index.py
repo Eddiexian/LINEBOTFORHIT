@@ -344,12 +344,12 @@ async def dispatch_due_push_notifications(request: Request):
     vapid_private_key = get_vapid_private_key()
 
     now = datetime.now(timezone.utc)
-    due_since = (now - timedelta(minutes=5)).isoformat()
+    spawn_window_end = (now + timedelta(minutes=2)).isoformat()
     records_result = (
         supabase.table("boss_records")
         .select("chat_id,boss_name,next_spawn_time")
-        .gte("next_spawn_time", due_since)
-        .lte("next_spawn_time", now.isoformat())
+        .gte("next_spawn_time", now.isoformat())
+        .lte("next_spawn_time", spawn_window_end)
         .limit(500)
         .execute()
     )
@@ -387,7 +387,7 @@ async def dispatch_due_push_notifications(request: Request):
 
             payload = {
                 "title": "BOSS 重生提醒",
-                "body": f"{record['boss_name']} 已到重生時間，可以挑戰。",
+                "body": f"{record['boss_name']} 預計在 2 分鐘內重生，請準備挑戰。",
                 "tag": f"boss-{endpoint_hash[:16]}-{push_endpoint_hash(record['boss_name'])[:8]}",
                 "url": f"{PUBLIC_APP_URL}/boss.html?chat_id={quote(chat_id, safe='')}",
             }
