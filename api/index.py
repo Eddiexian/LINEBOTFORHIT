@@ -8,6 +8,7 @@ import random
 import re
 import requests
 from datetime import datetime, timedelta
+from urllib.parse import quote
 import pytz
 import math
 from opencc import OpenCC
@@ -321,7 +322,8 @@ def handle_message(event):
             if source_type not in ("group", "room"):
                 reply_text = "請在 LINE 群組或多人聊天室中使用此指令。"
             else:
-                reply_text = f"目前聊天室 ID：\n{chat_id}"
+                tracker_url = f"https://linebotforhit.vercel.app/boss.html?chat_id={quote(chat_id, safe='')}"
+                reply_text = f"目前聊天室 ID：\n{chat_id}\n\n開啟王怪回報頁：\n{tracker_url}"
             line_bot_api.reply_message(event.reply_token, TextSendMessage(text=reply_text))
             return
 
