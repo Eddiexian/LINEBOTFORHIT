@@ -117,7 +117,7 @@
                     ["group_boss_settings", dbClient.from("group_boss_settings")
                         .select("boss_name,respawn_interval")
                         .eq("chat_id", chatId)]
-                ]);
+                ].map(async ([tableName, query]) => [tableName, await query]));
 
                 const failedResult = queryResults.find(([, result]) => result.error);
                 if (failedResult) {
