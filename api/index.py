@@ -301,6 +301,7 @@ def handle_message(event):
         if raw_msg == "HELP" or user_msg in ("K HELP", "KHELP"):
             help_text = (
                 "📖 BOSS追蹤指令\n"
+                "• 群組ID：顯示目前LINE群組的ID（供網頁追蹤頁使用）\n"
                 "• 星座運勢 [星座]：查詢今日星座運勢（預設水瓶座）\n"
                 "• K 王怪名稱：回報剛擊殺\n"
                 "• K 王怪名稱 HH:MM 或 HH:MM:SS：指定擊殺時間\n"
@@ -314,6 +315,14 @@ def handle_message(event):
                 "• K CLEAR：清除本群組的擊殺追蹤紀錄"
             )
             line_bot_api.reply_message(event.reply_token, TextSendMessage(text=help_text))
+            return
+
+        if raw_msg in ("群組ID", "GROUP ID"):
+            if source_type not in ("group", "room"):
+                reply_text = "請在 LINE 群組或多人聊天室中使用此指令。"
+            else:
+                reply_text = f"目前聊天室 ID：\n{chat_id}"
+            line_bot_api.reply_message(event.reply_token, TextSendMessage(text=reply_text))
             return
 
         # CHECK BOSS RESPAWN：查看本群組每隻王目前生效的間隔
