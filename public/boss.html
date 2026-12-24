@@ -89,6 +89,17 @@
         }
         .push-button.is-subscribed { color: var(--green); border-color: rgba(101, 242, 179, .35); background: rgba(101, 242, 179, .08); }
         .push-button:disabled { cursor: default; opacity: .55; }
+        .install-prompt {
+            margin-top: 12px;
+            padding: 12px 14px;
+            border: 1px solid rgba(98, 221, 255, .28);
+            border-radius: 12px;
+            color: var(--text);
+            background: rgba(36, 161, 206, .08);
+            font-size: 12px;
+            line-height: 1.6;
+            white-space: pre-line;
+        }
         .section-heading { gap: 12px; margin: 26px 0 14px; }
         .section-heading h2 { margin: 0; font-size: 18px; font-weight: 700; }
         .section-kicker { margin-bottom: 4px; color: var(--muted); font-size: 9px; }
@@ -206,6 +217,7 @@
             </div>
             <button id="pushSubscribe" class="push-button" type="button" disabled>提醒設定…</button>
         </header>
+        <aside id="installPrompt" class="install-prompt" role="status" aria-live="polite" hidden></aside>
 
         <section class="section-heading">
             <div>
@@ -229,6 +241,7 @@
         const bossCount = document.getElementById("bossCount");
         const toast = document.getElementById("toast");
         const pushButton = document.getElementById("pushSubscribe");
+        const installPrompt = document.getElementById("installPrompt");
         const appManifest = document.getElementById("appManifest");
         const SOON_THRESHOLD_MS = 30 * 60 * 1000;
         let currentChatId = "";
@@ -296,21 +309,40 @@
             pushButton.disabled = false;
         }
 
+        function showInstallPrompt(message) {
+            installPrompt.textContent = message;
+            installPrompt.hidden = false;
+        }
+
         async function initializePushButton() {
+            const userAgent = navigator.userAgent || "";
+            const isLineBrowser = /(?:Line\/|LIFF)/i.test(userAgent);
+            const isAppleMobile = /iPad|iPhone|iPod/.test(userAgent) ||
+                (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+            const isStandalone = window.matchMedia("(display-mode: standalone)").matches ||
+                navigator.standalone === true;
+
+            if (isLineBrowser) {
+                pushButton.textContent = "請用外部瀏覽器";
+                pushButton.title = "LINE 內建瀏覽器無法可靠訂閱推播。";
+                const instructions = isAppleMobile
+                    ? "此頁目前在 LINE 內建瀏覽器。請點右上角「⋯」→「在瀏覽器開啟」，再於 Safari 分享選單選「加入主畫面」。從主畫面圖示開啟後，按「訂閱提醒」並允許通知。"
+                    : "此頁目前在 LINE 內建瀏覽器。請點右上角「⋯」→「在瀏覽器開啟」，選 Chrome 後按「訂閱提醒」並允許通知。若想從桌面啟動，也可在 Chrome 選單選「加到主畫面」。";
+                showInstallPrompt(instructions);
+                return;
+            }
+
+            if (isAppleMobile && !isStandalone) {
+                pushButton.textContent = "加入主畫面";
+                pushButton.title = "請在 Safari 分享選單選擇「加入主畫面」，再從主畫面開啟。";
+                showInstallPrompt("請在 Safari 分享選單選擇「加入主畫面」，再從主畫面圖示開啟此頁，按「訂閱提醒」並允許通知。");
+                return;
+            }
+
             if (!window.isSecureContext || !("serviceWorker" in navigator) ||
                 !("PushManager" in window) || !("Notification" in window)) {
                 pushButton.textContent = "不支援推播";
                 pushButton.title = "請使用支援 Web Push 的瀏覽器；iPhone 請從主畫面開啟。";
-                return;
-            }
-
-            const isAppleMobile = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
-                (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-            const isStandalone = window.matchMedia("(display-mode: standalone)").matches ||
-                navigator.standalone === true;
-            if (isAppleMobile && !isStandalone) {
-                pushButton.textContent = "加入主畫面";
-                pushButton.title = "請在 Safari 分享選單選擇「加入主畫面」，再從主畫面開啟。";
                 return;
             }
 
