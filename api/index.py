@@ -3,12 +3,17 @@ from linebot import LineBotApi, WebhookHandler
 from linebot.exceptions import InvalidSignatureError
 from linebot.models import MessageEvent, TextMessage, TextSendMessage, FlexSendMessage
 from supabase import create_client, Client
+from pywebpush import WebPushException, webpush
+from py_vapid import Vapid
+import hashlib
+import hmac
+import json
 import os
 import random
 import re
 import requests
-from datetime import datetime, timedelta
-from urllib.parse import quote
+from datetime import datetime, timedelta, timezone
+from urllib.parse import quote, urlparse
 import pytz
 import math
 from opencc import OpenCC
@@ -20,6 +25,11 @@ LINE_CHANNEL_SECRET = os.getenv("LINE_CHANNEL_SECRET")
 LINE_CHANNEL_ACCESS_TOKEN = os.getenv("LINE_CHANNEL_ACCESS_TOKEN")
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY")
+VAPID_PUBLIC_KEY = os.getenv("VAPID_PUBLIC_KEY")
+VAPID_PRIVATE_KEY = os.getenv("VAPID_PRIVATE_KEY")
+VAPID_SUBJECT = os.getenv("VAPID_SUBJECT")
+PUSH_CRON_SECRET = os.getenv("PUSH_CRON_SECRET")
+PUBLIC_APP_URL = os.getenv("PUBLIC_APP_URL", "https://linebotforhit.vercel.app").rstrip("/")
 
 line_bot_api = LineBotApi(LINE_CHANNEL_ACCESS_TOKEN)
 handler = WebhookHandler(LINE_CHANNEL_SECRET)
@@ -159,6 +169,269 @@ def split_reply_text(text, max_length=4500, max_messages=5):
 @app.get("/api")
 def read_root():
     return {"status": "Database API is running"}
+
+
+def validate_push_chat_id(chat_id):
+    if not isinstance(chat_id, str) or not chat_id.strip() or len(chat_id) > 128:
+        raise HTTPException(status_code=400, detail="Invalid chat_id")
+    return chat_id.strip()
+
+
+def validate_push_endpoint(endpoint):
+    if not isinstance(endpoint, str) or len(endpoint) > 4096:
+        raise HTTPException(status_code=400, detail="Invalid push endpoint")
+
+    try:
+        parsed = urlparse(endpoint)
+        host = (parsed.hostname or "").lower()
+        valid_port = parsed.port in (None, 443)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid push endpoint")
+
+    allowed_suffixes = (
+        ".fcm.googleapis.com",
+        ".push.services.mozilla.com",
+        ".push.apple.com",
+        ".notify.windows.com",
+    )
+
+    if (
+        parsed.scheme != "https"
+        or not host
+        or parsed.username
+        or parsed.password
+        or not valid_port
+        or not (
+            host == "fcm.googleapis.com"
+            or host == "push.services.mozilla.com"
+            or any(host.endswith(suffix) for suffix in allowed_suffixes)
+        )
+    ):
+        raise HTTPException(status_code=400, detail="Unsupported push endpoint")
+
+    return endpoint
+
+
+def push_endpoint_hash(endpoint):
+    return hashlib.sha256(endpoint.encode("utf-8")).hexdigest()
+
+
+async def parse_push_request(request):
+    try:
+        payload = await request.json()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid JSON body")
+
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Invalid request body")
+    return payload
+
+
+def require_push_configuration():
+    if not VAPID_PUBLIC_KEY or not VAPID_PRIVATE_KEY or not VAPID_SUBJECT:
+        raise HTTPException(status_code=503, detail="Web Push is not configured")
+
+
+def get_vapid_private_key():
+    private_key = VAPID_PRIVATE_KEY.strip()
+    if private_key.startswith("-----BEGIN"):
+        return Vapid.from_pem(private_key.encode("utf-8"))
+    return private_key
+
+
+@app.get("/api/push/config")
+def push_config():
+    require_push_configuration()
+    return {"publicKey": VAPID_PUBLIC_KEY}
+
+
+@app.get("/api/push/manifest")
+def push_manifest(chat_id: str):
+    chat_id = validate_push_chat_id(chat_id)
+    tracker_path = f"/boss.html?chat_id={quote(chat_id, safe='')}"
+    return {
+        "id": tracker_path,
+        "name": "BOSS 重生監控",
+        "short_name": "BOSS 監控",
+        "start_url": tracker_path,
+        "scope": "/",
+        "display": "standalone",
+        "background_color": "#070b12",
+        "theme_color": "#070b12",
+        "icons": [
+            {
+                "src": "/icons/boss.svg",
+                "sizes": "any",
+                "type": "image/svg+xml",
+                "purpose": "any maskable",
+            }
+        ],
+    }
+
+
+@app.post("/api/push/status")
+async def push_subscription_status(request: Request):
+    payload = await parse_push_request(request)
+    chat_id = validate_push_chat_id(payload.get("chat_id"))
+    endpoint = validate_push_endpoint(payload.get("endpoint"))
+    endpoint_hash = push_endpoint_hash(endpoint)
+
+    result = (
+        supabase.table("boss_push_subscriptions")
+        .select("endpoint_hash")
+        .eq("chat_id", chat_id)
+        .eq("endpoint_hash", endpoint_hash)
+        .limit(1)
+        .execute()
+    )
+    return {"subscribed": bool(result.data)}
+
+
+@app.post("/api/push/subscribe")
+async def push_subscribe(request: Request):
+    payload = await parse_push_request(request)
+    chat_id = validate_push_chat_id(payload.get("chat_id"))
+    subscription = payload.get("subscription")
+    if not isinstance(subscription, dict):
+        raise HTTPException(status_code=400, detail="Invalid push subscription")
+
+    endpoint = validate_push_endpoint(subscription.get("endpoint"))
+    keys = subscription.get("keys")
+    if (
+        not isinstance(keys, dict)
+        or not isinstance(keys.get("p256dh"), str)
+        or not isinstance(keys.get("auth"), str)
+    ):
+        raise HTTPException(status_code=400, detail="Push subscription keys are missing")
+    if len(json.dumps(subscription)) > 8192:
+        raise HTTPException(status_code=413, detail="Push subscription is too large")
+
+    supabase.table("boss_push_subscriptions").upsert(
+        {
+            "chat_id": chat_id,
+            "endpoint_hash": push_endpoint_hash(endpoint),
+            "endpoint": endpoint,
+            "subscription": subscription,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        },
+        on_conflict="chat_id,endpoint_hash",
+    ).execute()
+    return {"subscribed": True}
+
+
+@app.post("/api/push/unsubscribe")
+async def push_unsubscribe(request: Request):
+    payload = await parse_push_request(request)
+    chat_id = validate_push_chat_id(payload.get("chat_id"))
+    endpoint = validate_push_endpoint(payload.get("endpoint"))
+
+    supabase.table("boss_push_subscriptions").delete().eq(
+        "chat_id", chat_id
+    ).eq(
+        "endpoint_hash", push_endpoint_hash(endpoint)
+    ).execute()
+    return {"subscribed": False}
+
+
+@app.post("/api/push/dispatch")
+async def dispatch_due_push_notifications(request: Request):
+    if not PUSH_CRON_SECRET:
+        raise HTTPException(status_code=503, detail="Push cron is not configured")
+    authorization = request.headers.get("Authorization", "")
+    if not hmac.compare_digest(authorization, f"Bearer {PUSH_CRON_SECRET}"):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    require_push_configuration()
+    vapid_private_key = get_vapid_private_key()
+
+    now = datetime.now(timezone.utc)
+    due_since = (now - timedelta(minutes=5)).isoformat()
+    records_result = (
+        supabase.table("boss_records")
+        .select("chat_id,boss_name,next_spawn_time")
+        .gte("next_spawn_time", due_since)
+        .lte("next_spawn_time", now.isoformat())
+        .limit(500)
+        .execute()
+    )
+
+    subscriptions_by_chat = {}
+    sent_count = 0
+    expired_count = 0
+    failures = []
+
+    for record in records_result.data or []:
+        chat_id = record["chat_id"]
+        if chat_id not in subscriptions_by_chat:
+            subscription_result = (
+                supabase.table("boss_push_subscriptions")
+                .select("endpoint_hash,subscription")
+                .eq("chat_id", chat_id)
+                .execute()
+            )
+            subscriptions_by_chat[chat_id] = subscription_result.data or []
+
+        for saved_subscription in subscriptions_by_chat[chat_id]:
+            endpoint_hash = saved_subscription["endpoint_hash"]
+            delivery_query = (
+                supabase.table("boss_push_deliveries")
+                .select("endpoint_hash")
+                .eq("chat_id", chat_id)
+                .eq("boss_name", record["boss_name"])
+                .eq("next_spawn_time", record["next_spawn_time"])
+                .eq("endpoint_hash", endpoint_hash)
+                .limit(1)
+                .execute()
+            )
+            if delivery_query.data:
+                continue
+
+            payload = {
+                "title": "BOSS 重生提醒",
+                "body": f"{record['boss_name']} 已到重生時間，可以挑戰。",
+                "tag": f"boss-{endpoint_hash[:16]}-{push_endpoint_hash(record['boss_name'])[:8]}",
+                "url": f"{PUBLIC_APP_URL}/boss.html?chat_id={quote(chat_id, safe='')}",
+            }
+            try:
+                webpush(
+                    subscription_info=saved_subscription["subscription"],
+                    data=json.dumps(payload, ensure_ascii=False),
+                    vapid_private_key=vapid_private_key,
+                    vapid_claims={"sub": VAPID_SUBJECT},
+                )
+            except WebPushException as error:
+                response = getattr(error, "response", None)
+                status_code = getattr(response, "status_code", None)
+                if status_code in (404, 410):
+                    supabase.table("boss_push_subscriptions").delete().eq(
+                        "chat_id", chat_id
+                    ).eq(
+                        "endpoint_hash", endpoint_hash
+                    ).execute()
+                    expired_count += 1
+                else:
+                    failures.append({
+                        "boss_name": record["boss_name"],
+                        "status": status_code,
+                        "message": str(error)[:200],
+                    })
+                continue
+
+            supabase.table("boss_push_deliveries").insert(
+                {
+                    "chat_id": chat_id,
+                    "boss_name": record["boss_name"],
+                    "next_spawn_time": record["next_spawn_time"],
+                    "endpoint_hash": endpoint_hash,
+                }
+            ).execute()
+            sent_count += 1
+
+    return {
+        "checked": len(records_result.data or []),
+        "sent": sent_count,
+        "expired_subscriptions": expired_count,
+        "failures": failures,
+    }
 
 
 @app.post("/api")
