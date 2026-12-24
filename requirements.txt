@@ -4,3 +4,4 @@ line-bot-sdk
 supabase
 pytz
 opencc-python-reimplemented
+pywebpush
