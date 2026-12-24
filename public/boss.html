@@ -107,23 +107,26 @@
             showMessage("資料載入中…", false);
 
             try {
-                const [configResult, recordResult, settingResult] = await Promise.all([
-                    dbClient.from("boss_config")
+                const queryResults = await Promise.all([
+                    ["boss_config", dbClient.from("boss_config")
                         .select("boss_name,respawn_interval")
-                        .order("boss_name", { ascending: true }),
-                    dbClient.from("boss_records")
+                        .order("boss_name", { ascending: true })],
+                    ["boss_records", dbClient.from("boss_records")
                         .select("boss_name,next_spawn_time")
-                        .eq("chat_id", chatId),
-                    dbClient.from("group_boss_settings")
+                        .eq("chat_id", chatId)],
+                    ["group_boss_settings", dbClient.from("group_boss_settings")
                         .select("boss_name,respawn_interval")
-                        .eq("chat_id", chatId)
+                        .eq("chat_id", chatId)]
                 ]);
 
-                const failedResult = [configResult, recordResult, settingResult].find(result => result.error);
+                const failedResult = queryResults.find(([, result]) => result.error);
                 if (failedResult) {
-                    throw new Error(failedResult.error.message);
+                    throw new Error(`${failedResult[0]}：${failedResult[1].error.message}`);
                 }
 
+                const configResult = queryResults[0][1];
+                const recordResult = queryResults[1][1];
+                const settingResult = queryResults[2][1];
                 const records = new Map((recordResult.data || []).map(record => [record.boss_name, record]));
                 const settings = new Map((settingResult.data || []).map(setting => [
                     setting.boss_name,
