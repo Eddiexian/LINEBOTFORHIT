@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BOSS 重生追蹤</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+    <style>
+        .countdown { font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .boss-name { font-weight: 600; }
+    </style>
+</head>
+<body class="bg-light">
+    <main class="container py-4">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+            <h1 class="h3 mb-0">👹 BOSS 重生追蹤</h1>
+            <a class="btn btn-outline-secondary btn-sm" href="/">王怪設定後台</a>
+        </div>
+
+        <section class="card shadow-sm mb-4">
+            <div class="card-body">
+                <form id="groupForm" class="row g-2 align-items-end">
+                    <div class="col-md">
+                        <label for="chatId" class="form-label">LINE 群組 ID</label>
+                        <input id="chatId" class="form-control" type="text" placeholder="例如：C..." autocomplete="off" required>
+                    </div>
+                    <div class="col-auto">
+                        <button id="loadButton" class="btn btn-primary" type="submit">載入王表</button>
+                    </div>
+                </form>
+                <div id="status" class="small mt-2 text-muted" role="status">輸入群組 ID 以查看該群組的追蹤資料。</div>
+            </div>
+        </section>
+
+        <section class="card shadow-sm">
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th class="ps-3">BOSS</th>
+                            <th>重生間隔</th>
+                            <th>預計重生時間</th>
+                            <th>倒數</th>
+                            <th class="text-center">操作</th>
+                        </tr>
+                    </thead>
+                    <tbody id="bossTableBody">
+                        <tr><td colspan="5" class="text-center text-muted py-4">請先輸入群組 ID</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+        <p class="small text-muted mt-3">按下「擊殺」會以目前時間記錄擊殺，並更新該群組的下次重生時間。</p>
+    </main>
+
+    <script>
+        const SUPABASE_URL = "https://zwgfnaulqgqsafawtvkg.supabase.co";
+        const SUPABASE_KEY = "sb_publishable_1ezjXwF72vK6TNCc6b72nA_lW-6raaZ";
+        const dbClient = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+        const groupForm = document.getElementById("groupForm");
+        const chatIdInput = document.getElementById("chatId");
+        const tableBody = document.getElementById("bossTableBody");
+        const statusElement = document.getElementById("status");
+        const loadButton = document.getElementById("loadButton");
+        let currentChatId = "";
+        let currentBosses = [];
+
+        const taiwanDateTime = new Intl.DateTimeFormat("zh-TW", {
+            timeZone: "Asia/Taipei",
+            month: "2-digit",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+            hourCycle: "h23"
+        });
+
+        chatIdInput.value = localStorage.getItem("bossTrackerChatId") || "";
+
+        function setStatus(message, isError) {
+            statusElement.textContent = message;
+            statusElement.className = isError ? "small mt-2 text-danger" : "small mt-2 text-muted";
+        }
+
+        function showMessage(message, isError) {
+            tableBody.replaceChildren();
+            const row = document.createElement("tr");
+            const cell = document.createElement("td");
+            cell.colSpan = 5;
+            cell.className = `text-center py-4 ${isError ? "text-danger" : "text-muted"}`;
+            cell.textContent = message;
+            row.appendChild(cell);
+            tableBody.appendChild(row);
+        }
+
+        async function loadBosses(chatId) {
+            loadButton.disabled = true;
+            setStatus("正在讀取資料…", false);
+            showMessage("資料載入中…", false);
+
+            try {
+                const [configResult, recordResult, settingResult] = await Promise.all([
+                    dbClient.from("boss_config")
+                        .select("boss_name,respawn_interval")
+                        .order("boss_name", { ascending: true }),
+                    dbClient.from("boss_records")
+                        .select("boss_name,next_spawn_time")
+                        .eq("chat_id", chatId),
+                    dbClient.from("group_boss_settings")
+                        .select("boss_name,respawn_interval")
+                        .eq("chat_id", chatId)
+                ]);
+
+                const failedResult = [configResult, recordResult, settingResult].find(result => result.error);
+                if (failedResult) {
+                    throw new Error(failedResult.error.message);
+                }
+
+                const records = new Map((recordResult.data || []).map(record => [record.boss_name, record]));
+                const settings = new Map((settingResult.data || []).map(setting => [
+                    setting.boss_name,
+                    Number(setting.respawn_interval)
+                ]));
+                currentBosses = (configResult.data || []).map(config => ({
+                    ...config,
+                    interval: settings.has(config.boss_name)
+                        ? settings.get(config.boss_name)
+                        : Number(config.respawn_interval),
+                    record: records.get(config.boss_name) || null
+                }));
+
+                if (currentBosses.length === 0) {
+                    showMessage("目前沒有任何 BOSS 設定。", false);
+                } else {
+                    renderBosses();
+                }
+                setStatus(`已載入 ${currentBosses.length} 隻 BOSS；倒數每秒更新。`, false);
+            } catch (error) {
+                currentBosses = [];
+                showMessage(`讀取失敗：${error.message}`, true);
+                setStatus("請確認群組 ID 與 Supabase 資料表權限。", true);
+            } finally {
+                loadButton.disabled = false;
+            }
+        }
+
+        function renderBosses() {
+            tableBody.replaceChildren();
+            for (const boss of currentBosses) {
+                const row = document.createElement("tr");
+                const nameCell = document.createElement("td");
+                nameCell.className = "ps-3 boss-name";
+                nameCell.textContent = boss.boss_name;
+
+                const intervalCell = document.createElement("td");
+                intervalCell.textContent = `${boss.interval} 分鐘`;
+
+                const timeCell = document.createElement("td");
+                timeCell.className = "respawn-time";
+                timeCell.textContent = boss.record ? taiwanDateTime.format(new Date(boss.record.next_spawn_time)) : "尚未回報";
+
+                const countdownCell = document.createElement("td");
+                countdownCell.className = "countdown";
+                countdownCell.dataset.nextSpawn = boss.record ? boss.record.next_spawn_time : "";
+
+                const actionCell = document.createElement("td");
+                actionCell.className = "text-center";
+                const killButton = document.createElement("button");
+                killButton.type = "button";
+                killButton.className = "btn btn-danger btn-sm";
+                killButton.textContent = "擊殺";
+                killButton.addEventListener("click", () => recordKill(boss, killButton));
+                actionCell.appendChild(killButton);
+
+                row.append(nameCell, intervalCell, timeCell, countdownCell, actionCell);
+                tableBody.appendChild(row);
+            }
+            updateCountdowns();
+        }
+
+        function updateCountdowns() {
+            for (const cell of tableBody.querySelectorAll(".countdown")) {
+                if (!cell.dataset.nextSpawn) {
+                    cell.textContent = "—";
+                    continue;
+                }
+
+                const secondsLeft = Math.ceil((new Date(cell.dataset.nextSpawn).getTime() - Date.now()) / 1000);
+                if (secondsLeft <= 0) {
+                    cell.textContent = "已到重生時間";
+                    cell.classList.add("text-danger");
+                    continue;
+                }
+
+                cell.classList.remove("text-danger");
+                const hours = Math.floor(secondsLeft / 3600);
+                const minutes = Math.floor((secondsLeft % 3600) / 60);
+                const seconds = secondsLeft % 60;
+                cell.textContent = `${hours}時 ${minutes}分 ${seconds}秒`;
+            }
+        }
+
+        async function recordKill(boss, button) {
+            if (!currentChatId) {
+                setStatus("請先載入群組資料。", true);
+                return;
+            }
+
+            button.disabled = true;
+            try {
+                const killTime = new Date();
+                const nextSpawnTime = new Date(killTime.getTime() + boss.interval * 60 * 1000);
+                const { error } = await dbClient.from("boss_records").upsert({
+                    chat_id: currentChatId,
+                    boss_name: boss.boss_name,
+                    kill_time: killTime.toISOString(),
+                    next_spawn_time: nextSpawnTime.toISOString(),
+                    updated_by: "web"
+                }, { onConflict: "chat_id,boss_name" });
+
+                if (error) {
+                    throw new Error(error.message);
+                }
+
+                boss.record = { next_spawn_time: nextSpawnTime.toISOString() };
+                renderBosses();
+                setStatus(`${boss.boss_name} 已記錄擊殺，下次重生時間已更新。`, false);
+            } catch (error) {
+                setStatus(`記錄擊殺失敗：${error.message}`, true);
+                button.disabled = false;
+            }
+        }
+
+        groupForm.addEventListener("submit", event => {
+            event.preventDefault();
+            const chatId = chatIdInput.value.trim();
+            if (!chatId) {
+                setStatus("請輸入 LINE 群組 ID。", true);
+                return;
+            }
+
+            currentChatId = chatId;
+            localStorage.setItem("bossTrackerChatId", chatId);
+            loadBosses(chatId);
+        });
+
+        window.setInterval(updateCountdowns, 1000);
+    </script>
+</body>
+</html>
