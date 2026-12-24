@@ -76,7 +76,14 @@
             hourCycle: "h23"
         });
 
-        chatIdInput.value = localStorage.getItem("bossTrackerChatId") || "";
+        const urlChatId = new URLSearchParams(window.location.search).get("chat_id");
+        chatIdInput.value = urlChatId || localStorage.getItem("bossTrackerChatId") || "";
+
+        if (urlChatId && urlChatId.trim()) {
+            currentChatId = urlChatId.trim();
+            localStorage.setItem("bossTrackerChatId", currentChatId);
+            loadBosses(currentChatId);
+        }
 
         function setStatus(message, isError) {
             statusElement.textContent = message;
